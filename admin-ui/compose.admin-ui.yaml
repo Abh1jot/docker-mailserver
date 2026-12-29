@@ -13,7 +13,9 @@ services:
       - ./docker-data/dms/config:/dms/config:rw
       - ./docker-data/dms/mail-logs:/dms/logs:ro
       - ./docker-data/dms/mail-data:/dms/mail-data:ro
-      - /etc/letsencrypt/live/mail.azioncloud.com:/dms/tls:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    environment:
+      DMS_TLS_DIR: /etc/letsencrypt/live/mail.azioncloud.com
     networks:
       - default
     mem_limit: 256m
