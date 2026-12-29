@@ -1,0 +1,27 @@
+services:
+  dms-admin-ui:
+    build:
+      context: ./admin-ui
+      dockerfile: Dockerfile
+    container_name: dms-admin-ui
+    restart: always
+    env_file: admin-ui.env
+    ports:
+      - "127.0.0.1:8085:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./docker-data/dms/config:/dms/config:rw
+      - ./docker-data/dms/mail-logs:/dms/logs:ro
+      - ./docker-data/dms/mail-data:/dms/mail-data:ro
+      - /etc/letsencrypt/live/mail.azioncloud.com:/dms/tls:ro
+    networks:
+      - default
+    mem_limit: 256m
+    cpus: 0.5
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  default:
+    name: azion-mail_default
+    external: true
