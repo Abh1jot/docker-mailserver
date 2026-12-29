@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Bell,
   Forward,
   Gauge,
   Globe,
+  Inbox,
   LayoutDashboard,
   ListTodo,
   LogOut,
@@ -13,12 +15,14 @@ import {
   Send,
   Shield,
   Sparkles,
+  Star,
   Users,
   X,
 } from 'lucide-react'
 import {
   api,
   type AccountItem,
+  type AlertsSummary,
   type AliasItem,
   type DeliverabilityData,
   type DnsData,
@@ -30,6 +34,7 @@ import { AccountsTab } from './components/AccountsTab'
 import { AliasesTab } from './components/AliasesTab'
 import { DeliverabilityTab } from './components/DeliverabilityTab'
 import { DnsTab } from './components/DnsTab'
+import { InboxTab } from './components/InboxTab'
 import { LoginView } from './components/LoginView'
 import { LogsTab } from './components/LogsTab'
 import { OverviewTab } from './components/OverviewTab'
@@ -37,10 +42,13 @@ import { QueueTab } from './components/QueueTab'
 import { RateLimitsTab } from './components/RateLimitsTab'
 import { SecurityTab } from './components/SecurityTab'
 import { SentLogsTab } from './components/SentLogsTab'
+import { SupportTab } from './components/SupportTab'
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'sent', label: 'Sent Mail', icon: Send },
+  { id: 'inbox', label: 'Read & Reply Mail', icon: Inbox },
+  { id: 'support', label: 'Support & Alerts', icon: Star },
+  { id: 'sent', label: 'Sent Mail Logs', icon: Send },
   { id: 'queue', label: 'Mail Queue', icon: ListTodo },
   { id: 'deliverability', label: 'Spam Check', icon: Sparkles },
   { id: 'limits', label: 'Rate Limits', icon: Gauge },
@@ -55,6 +63,7 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false)
   const [user, setUser] = useState<string | null>(null)
   const [tab, setTab] = useState<string>('overview')
+  const [inboxTarget, setInboxTarget] = useState<string | undefined>(undefined)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null)
 
@@ -66,7 +75,9 @@ export default function App() {
   const [delivData, setDelivData] = useState<DeliverabilityData | null>(null)
   const [f2bData, setF2bData] = useState<Fail2banData | null>(null)
   const [queue, setQueue] = useState<QueueItem[]>([])
+  const [alerts, setAlerts] = useState<AlertsSummary | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const lastUnreadRef = useRef<number>(0)
 
   const notify = useCallback((msg: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ msg, kind })
@@ -121,6 +132,31 @@ export default function App() {
     if (!user) return
     loadCore()
   }, [user, loadCore])
+
+  // Real-time support notification polling every 10s
+  useEffect(() => {
+    if (!user) return
+    const poll = () => {
+      api<AlertsSummary>('/api/support/alerts')
+        .then((res) => {
+          setAlerts(res)
+          if (res.unread_count > lastUnreadRef.current && res.recent_unread[0]) {
+            const latest = res.recent_unread[0]
+            notify(`New support mail on ${latest.mailbox}: ${latest.subject}`)
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              new Notification(`Support Mail → ${latest.mailbox}`, {
+                body: `${latest.from_addr}\n${latest.subject}`,
+              })
+            }
+          }
+          lastUnreadRef.current = res.unread_count
+        })
+        .catch(() => {})
+    }
+    poll()
+    const id = setInterval(poll, 10000)
+    return () => clearInterval(id)
+  }, [user, notify])
 
   useEffect(() => {
     if (user && tab === 'dns' && !dnsData) {
@@ -177,6 +213,12 @@ export default function App() {
           {NAV.map((item) => {
             const Icon = item.icon
             const active = tab === item.id
+            const badge =
+              item.id === 'inbox' && alerts && alerts.unread_count > 0
+                ? alerts.unread_count
+                : item.id === 'support' && alerts && (alerts.pending_notifications + alerts.failed_notifications) > 0
+                  ? alerts.pending_notifications + alerts.failed_notifications
+                  : 0
             return (
               <button
                 key={item.id}
@@ -184,14 +226,21 @@ export default function App() {
                   setTab(item.id)
                   setMobileMenu(false)
                 }}
-                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
                   active
                     ? 'bg-indigo-600/15 text-indigo-300 ring-1 ring-inset ring-indigo-500/25'
                     : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
                 }`}
               >
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
+                <span className="flex items-center gap-3">
+                  <Icon className="h-4 w-4" />
+                  <span>{item.label}</span>
+                </span>
+                {badge > 0 && (
+                  <span className="rounded-full bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-300">
+                    {badge}
+                  </span>
+                )}
               </button>
             )
           })}
@@ -220,6 +269,18 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setTab('support')}
+              className="btn-secondary relative px-2.5 py-1.5 text-xs"
+              title="Support Mailboxes & Alerts"
+            >
+              <Bell className={`h-3.5 w-3.5 ${alerts && alerts.unread_count > 0 ? 'text-amber-400' : 'text-slate-400'}`} />
+              {alerts && alerts.unread_count > 0 && (
+                <span className="rounded-full bg-rose-500 px-1.5 py-0.2 font-mono text-[10px] font-bold text-white">
+                  {alerts.unread_count}
+                </span>
+              )}
+            </button>
             {overview && (
               <span className={overview.container.health === 'healthy' ? 'badge-ok hidden sm:inline-flex' : 'badge-warn hidden sm:inline-flex'}>
                 <span className="h-1.5 w-1.5 rounded-full bg-current" />
@@ -234,6 +295,16 @@ export default function App() {
 
         <main className="mx-auto w-full max-w-7xl flex-1 p-5 sm:p-6">
           {tab === 'overview' && overview && <OverviewTab data={overview} onNavigate={setTab} />}
+          {tab === 'inbox' && <InboxTab notify={notify} initialMailbox={inboxTarget} />}
+          {tab === 'support' && (
+            <SupportTab
+              notify={notify}
+              onOpenMailbox={(email) => {
+                setInboxTarget(email)
+                setTab('inbox')
+              }}
+            />
+          )}
           {tab === 'sent' && <SentLogsTab notify={notify} />}
           {tab === 'queue' && <QueueTab items={queue} onReload={loadCore} notify={notify} />}
           {tab === 'deliverability' && <DeliverabilityTab data={delivData} onData={setDelivData} notify={notify} />}

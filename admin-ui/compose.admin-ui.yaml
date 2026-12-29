@@ -6,6 +6,13 @@ services:
     container_name: dms-admin-ui
     restart: always
     env_file: admin-ui.env
+    environment:
+      DMS_TLS_DIR: /etc/letsencrypt/live/mail.azioncloud.com
+      ADMIN_DB_PATH: /dms/admin-data/admin.db
+      SMTP_RELAY_HOST: 172.18.0.2
+      SMTP_RELAY_PORT: "25"
+      ARCHIVE_MAILBOX: sent-archive@azioncloud.com
+      PUBLIC_URL: https://mail.azioncloud.com
     ports:
       - "127.0.0.1:8085:8080"
     volumes:
@@ -13,11 +20,11 @@ services:
       - ./docker-data/dms/config:/dms/config:rw
       - ./docker-data/dms/mail-logs:/dms/logs:ro
       - ./docker-data/dms/mail-data:/dms/mail-data:ro
+      - ./docker-data/admin-ui:/dms/admin-data:rw
       - /etc/letsencrypt:/etc/letsencrypt:ro
-    environment:
-      DMS_TLS_DIR: /etc/letsencrypt/live/mail.azioncloud.com
     networks:
-      - default
+      default:
+        ipv4_address: 172.18.0.10
     mem_limit: 256m
     cpus: 0.5
     security_opt:

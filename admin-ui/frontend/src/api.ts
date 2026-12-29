@@ -193,6 +193,113 @@ export interface DeliverabilityData {
   checks: DeliverabilityCheck[]
 }
 
+export interface MailMailbox {
+  email: string
+  is_support: boolean
+  notify_enabled: boolean
+  label: string
+  unread_count: number
+}
+
+export interface MailSummary {
+  mailbox: string
+  folder: string
+  filename: string
+  message_id: string
+  from: string
+  to: string
+  subject: string
+  snippet: string
+  timestamp: number
+  date_iso: string
+  size: number
+  is_read: boolean
+  replied_at: string | null
+}
+
+export interface MailAttachment {
+  index: number
+  filename: string
+  content_type: string
+  size: number
+}
+
+export interface MailDetail extends MailSummary {
+  cc: string
+  reply_to: string
+  in_reply_to: string
+  references: string
+  text_body: string
+  html_body: string
+  attachments: MailAttachment[]
+}
+
+export interface SupportMailboxItem {
+  email: string
+  label: string
+  is_support: boolean
+  notify_enabled: boolean
+  watch_since_ts: number | null
+  unread_count: number
+}
+
+export interface NotificationChannel {
+  id: number
+  name: string
+  type: 'discord' | 'telegram' | 'webhook' | 'email'
+  config: Record<string, string>
+  enabled: boolean
+  created_at: string
+}
+
+export interface NotificationDelivery {
+  id: number
+  channel_id: number
+  channel_name: string | null
+  channel_type: string | null
+  mailbox: string
+  filename: string
+  subject: string
+  from_addr: string
+  status: 'pending' | 'sent' | 'failed'
+  attempts: number
+  last_error: string
+  created_at: string
+  sent_at: string | null
+}
+
+export interface SupportState {
+  mailboxes: SupportMailboxItem[]
+  channels: NotificationChannel[]
+  deliveries: NotificationDelivery[]
+  pending_count: number
+  failed_count: number
+  replies: Array<{
+    id: number
+    from_addr: string
+    to_addr: string
+    subject: string
+    body_preview: string
+    status: string
+    error: string
+    created_at: string
+  }>
+}
+
+export interface AlertsSummary {
+  unread_count: number
+  pending_notifications: number
+  failed_notifications: number
+  recent_unread: Array<{
+    mailbox: string
+    filename: string
+    subject: string
+    from_addr: string
+    snippet: string
+    received_ts: number
+  }>
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: 'same-origin',

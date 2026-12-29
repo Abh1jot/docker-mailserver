@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import collections
+from contextlib import asynccontextmanager
 import datetime as dt
 import gzip
 import hashlib
@@ -23,9 +24,11 @@ import dns.reversename
 import docker
 from cryptography import x509
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response as RawResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+
+from backend import mail_service
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -68,7 +71,16 @@ _LOGIN_ATTEMPTS: dict[str, list[float]] = collections.defaultdict(list)
 _RATE_WINDOW = 300
 _RATE_MAX = 8
 
-app = FastAPI(title="AzionCloud Mail Admin", version="1.0.0", docs_url=None, redoc_url=None)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    mail_service.start_watcher()
+    try:
+        yield
+    finally:
+        await mail_service.stop_watcher()
+
+
+app = FastAPI(title="AzionCloud Mail Admin", version="1.1.0", docs_url=None, redoc_url=None, lifespan=lifespan)
 
 
 # ---------------------------------------------------------------------------
@@ -547,7 +559,8 @@ def overview(_: str = Depends(require_auth)) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 @app.get("/api/accounts")
 def list_accounts(_: str = Depends(require_auth)) -> dict[str, Any]:
-    return {"accounts": _list_accounts_internal()}
+    accounts = [a for a in _list_accounts_internal() if a["email"] != mail_service.ARCHIVE_MAILBOX]
+    return {"accounts": accounts}
 
 
 @app.post("/api/accounts")
@@ -1600,6 +1613,239 @@ def get_logs(
         needle = q.lower()
         raw = [ln for ln in raw if needle in ln.lower()][-lines:]
     return {"source": source, "lines": raw}
+
+
+# ---------------------------------------------------------------------------
+# Inbox / Sent Archive Reader & Reply APIs
+# ---------------------------------------------------------------------------
+class MarkReadReq(BaseModel):
+    mailbox: str
+    filename: str
+    is_read: bool = True
+
+
+class ReplyReq(BaseModel):
+    from_addr: str
+    to_addr: str
+    subject: str = Field(min_length=1, max_length=250)
+    body: str = Field(min_length=1, max_length=50000)
+    in_reply_to: str = ""
+    references: str = ""
+    source_mailbox: str = ""
+    source_filename: str = ""
+
+
+class SupportMailboxReq(BaseModel):
+    email: str
+    enabled: bool
+    notify_enabled: bool = True
+    label: str = ""
+
+
+class NotificationChannelCreateReq(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    type: str
+    config: dict[str, Any]
+    enabled: bool = True
+
+
+class NotificationChannelToggleReq(BaseModel):
+    enabled: bool
+
+
+def _extract_bare_email(val: str) -> str:
+    m = re.search(r"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})", val or "")
+    return m.group(1).lower() if m else val.strip().lower()
+
+
+@app.get("/api/mail/mailboxes")
+def mail_mailboxes(_: str = Depends(require_auth)) -> dict[str, Any]:
+    all_accs = [a["email"] for a in _list_accounts_internal()]
+    support_state = mail_service.get_support_state(all_accs)
+    mb_info = {m["email"]: m for m in support_state["mailboxes"]}
+    mailboxes = []
+    for acc in all_accs:
+        if acc == mail_service.ARCHIVE_MAILBOX:
+            continue
+        info = mb_info.get(acc, {})
+        mailboxes.append(
+            {
+                "email": acc,
+                "is_support": bool(info.get("is_support")),
+                "notify_enabled": bool(info.get("notify_enabled")),
+                "label": info.get("label", ""),
+                "unread_count": int(info.get("unread_count", 0)),
+            }
+        )
+    return {"mailboxes": mailboxes, "archive_mailbox": mail_service.ARCHIVE_MAILBOX}
+
+
+@app.get("/api/mail/messages")
+def mail_messages(
+    mailbox: str = Query("__all_sent__"),
+    folder: str = Query("inbox"),
+    q: str = Query("", max_length=120),
+    unread_only: bool = Query(False),
+    limit: int = Query(100, ge=10, le=300),
+    _: str = Depends(require_auth),
+) -> dict[str, Any]:
+    if mailbox != "__all_sent__" and not EMAIL_RE.match(mailbox.strip().lower()):
+        raise HTTPException(status_code=400, detail="Invalid mailbox")
+    if folder not in mail_service.FOLDER_MAP:
+        raise HTTPException(status_code=400, detail="Invalid folder")
+    all_accs = [a["email"] for a in _list_accounts_internal()]
+    items = mail_service.list_messages(
+        mailbox=mailbox.strip().lower() if mailbox != "__all_sent__" else "__all_sent__",
+        folder=folder,
+        query=q,
+        unread_only=unread_only,
+        limit=limit,
+        all_accounts=all_accs,
+    )
+    return {"items": items}
+
+
+@app.get("/api/mail/message")
+def mail_message_detail(
+    mailbox: str = Query(...),
+    folder: str = Query("inbox"),
+    filename: str = Query(...),
+    _: str = Depends(require_auth),
+) -> dict[str, Any]:
+    if not EMAIL_RE.match(mailbox.strip().lower()):
+        raise HTTPException(status_code=400, detail="Invalid mailbox")
+    if folder not in mail_service.FOLDER_MAP:
+        raise HTTPException(status_code=400, detail="Invalid folder")
+    detail = mail_service.get_message_detail(mailbox.strip().lower(), folder, filename)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Message not found")
+    mail_service.mark_message_read(mailbox.strip().lower(), filename, True)
+    return detail
+
+
+@app.get("/api/mail/attachment")
+def mail_attachment(
+    mailbox: str = Query(...),
+    folder: str = Query("inbox"),
+    filename: str = Query(...),
+    index: int = Query(..., ge=0, le=50),
+    _: str = Depends(require_auth),
+):
+    if not EMAIL_RE.match(mailbox.strip().lower()):
+        raise HTTPException(status_code=400, detail="Invalid mailbox")
+    att = mail_service.get_attachment_bytes(mailbox.strip().lower(), folder, filename, index)
+    if not att:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    fname, ctype, data = att
+    safe_name = re.sub(r'[^a-zA-Z0-9._-]', "_", fname)
+    return RawResponse(
+        content=data,
+        media_type=ctype,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
+
+
+@app.post("/api/mail/mark-read")
+def mail_mark_read(body: MarkReadReq, _: str = Depends(require_auth)) -> dict[str, Any]:
+    if not EMAIL_RE.match(body.mailbox.strip().lower()):
+        raise HTTPException(status_code=400, detail="Invalid mailbox")
+    mail_service.mark_message_read(body.mailbox.strip().lower(), body.filename, body.is_read)
+    return {"ok": True}
+
+
+@app.post("/api/mail/reply")
+def mail_reply(body: ReplyReq, _: str = Depends(require_auth)) -> dict[str, Any]:
+    from_addr = _extract_bare_email(body.from_addr)
+    to_addr = _extract_bare_email(body.to_addr)
+    if not EMAIL_RE.match(from_addr):
+        raise HTTPException(status_code=400, detail="Invalid sender mailbox")
+    if not EMAIL_RE.match(to_addr):
+        raise HTTPException(status_code=400, detail="Invalid recipient email")
+    ok, err = mail_service.send_smtp_message(
+        from_addr=from_addr,
+        to_addr=to_addr,
+        subject=body.subject.strip(),
+        text_body=body.body,
+        in_reply_to=body.in_reply_to.strip(),
+        references=body.references.strip(),
+    )
+    if not ok:
+        raise HTTPException(status_code=500, detail=f"Failed to send reply: {err}")
+    if body.source_mailbox and body.source_filename:
+        mail_service.mark_message_read(body.source_mailbox.strip().lower(), body.source_filename, True, replied=True)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Support Mailboxes & Guaranteed Notification Channels APIs
+# ---------------------------------------------------------------------------
+@app.get("/api/support")
+def support_state(_: str = Depends(require_auth)) -> dict[str, Any]:
+    all_accs = [a["email"] for a in _list_accounts_internal()]
+    return mail_service.get_support_state(all_accs)
+
+
+@app.put("/api/support/mailbox")
+def support_set_mailbox(body: SupportMailboxReq, _: str = Depends(require_auth)) -> dict[str, Any]:
+    addr = body.email.strip().lower()
+    if not EMAIL_RE.match(addr):
+        raise HTTPException(status_code=400, detail="Invalid email address")
+    mail_service.upsert_support_mailbox(addr, body.enabled, body.notify_enabled, body.label)
+    return {"ok": True}
+
+
+@app.post("/api/support/channels")
+def support_add_channel(body: NotificationChannelCreateReq, _: str = Depends(require_auth)) -> dict[str, Any]:
+    ctype = body.type.strip().lower()
+    if ctype not in ("discord", "telegram", "webhook", "email"):
+        raise HTTPException(status_code=400, detail="Type must be discord, telegram, webhook, or email")
+    cid = mail_service.create_channel(body.name, ctype, body.config, body.enabled)
+    return {"ok": True, "id": cid}
+
+
+@app.put("/api/support/channels/{channel_id}")
+def support_toggle_channel(channel_id: int, body: NotificationChannelToggleReq, _: str = Depends(require_auth)) -> dict[str, Any]:
+    if not mail_service.toggle_channel(channel_id, body.enabled):
+        raise HTTPException(status_code=404, detail="Channel not found")
+    return {"ok": True}
+
+
+@app.delete("/api/support/channels/{channel_id}")
+def support_delete_channel(channel_id: int, _: str = Depends(require_auth)) -> dict[str, Any]:
+    if not mail_service.delete_channel(channel_id):
+        raise HTTPException(status_code=404, detail="Channel not found")
+    return {"ok": True}
+
+
+@app.post("/api/support/channels/{channel_id}/test")
+def support_test_channel(channel_id: int, _: str = Depends(require_auth)) -> dict[str, Any]:
+    ch = mail_service.get_channel_full(channel_id)
+    if not ch:
+        raise HTTPException(status_code=404, detail="Channel not found")
+    ok, err = mail_service.dispatch_channel(
+        ch,
+        {
+            "mailbox": "support@azioncloud.com",
+            "from_addr": "test@azioncloud.com",
+            "subject": "Test Notification — AzionCloud Mail Support",
+            "snippet": "This is a live test alert confirming your support mailbox notification channel works properly.",
+        },
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=f"Test notification failed: {err}")
+    return {"ok": True}
+
+
+@app.post("/api/support/deliveries/{delivery_id}/retry")
+def support_retry_delivery(delivery_id: int, _: str = Depends(require_auth)) -> dict[str, Any]:
+    if not mail_service.retry_delivery_now(delivery_id):
+        raise HTTPException(status_code=404, detail="Delivery record not found")
+    return {"ok": True}
+
+
+@app.get("/api/support/alerts")
+def support_alerts(_: str = Depends(require_auth)) -> dict[str, Any]:
+    return mail_service.get_alerts_summary()
 
 
 # ---------------------------------------------------------------------------
