@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Forward,
+  Gauge,
   Globe,
   LayoutDashboard,
   ListTodo,
@@ -9,7 +10,9 @@ import {
   Menu,
   RefreshCw,
   ScrollText,
+  Send,
   Shield,
+  Sparkles,
   Users,
   X,
 } from 'lucide-react'
@@ -17,6 +20,7 @@ import {
   api,
   type AccountItem,
   type AliasItem,
+  type DeliverabilityData,
   type DnsData,
   type Fail2banData,
   type OverviewData,
@@ -24,21 +28,27 @@ import {
 } from './api'
 import { AccountsTab } from './components/AccountsTab'
 import { AliasesTab } from './components/AliasesTab'
+import { DeliverabilityTab } from './components/DeliverabilityTab'
 import { DnsTab } from './components/DnsTab'
 import { LoginView } from './components/LoginView'
 import { LogsTab } from './components/LogsTab'
 import { OverviewTab } from './components/OverviewTab'
 import { QueueTab } from './components/QueueTab'
+import { RateLimitsTab } from './components/RateLimitsTab'
 import { SecurityTab } from './components/SecurityTab'
+import { SentLogsTab } from './components/SentLogsTab'
 
 const NAV = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'sent', label: 'Sent Mail', icon: Send },
+  { id: 'queue', label: 'Mail Queue', icon: ListTodo },
+  { id: 'deliverability', label: 'Spam Check', icon: Sparkles },
+  { id: 'limits', label: 'Rate Limits', icon: Gauge },
   { id: 'accounts', label: 'Mailboxes', icon: Users },
   { id: 'aliases', label: 'Aliases', icon: Forward },
   { id: 'dns', label: 'DNS & DKIM', icon: Globe },
   { id: 'security', label: 'Security', icon: Shield },
-  { id: 'queue', label: 'Mail Queue', icon: ListTodo },
-  { id: 'logs', label: 'Logs', icon: ScrollText },
+  { id: 'logs', label: 'Raw Logs', icon: ScrollText },
 ] as const
 
 export default function App() {
@@ -53,13 +63,14 @@ export default function App() {
   const [aliases, setAliases] = useState<AliasItem[]>([])
   const [dnsData, setDnsData] = useState<DnsData | null>(null)
   const [dnsLoading, setDnsLoading] = useState(false)
+  const [delivData, setDelivData] = useState<DeliverabilityData | null>(null)
   const [f2bData, setF2bData] = useState<Fail2banData | null>(null)
   const [queue, setQueue] = useState<QueueItem[]>([])
   const [refreshing, setRefreshing] = useState(false)
 
   const notify = useCallback((msg: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ msg, kind })
-    setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3500)
+    setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 4000)
   }, [])
 
   const loadCore = useCallback(async () => {
@@ -162,7 +173,7 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 p-3">
+        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
           {NAV.map((item) => {
             const Icon = item.icon
             const active = tab === item.id
@@ -223,11 +234,14 @@ export default function App() {
 
         <main className="mx-auto w-full max-w-7xl flex-1 p-5 sm:p-6">
           {tab === 'overview' && overview && <OverviewTab data={overview} onNavigate={setTab} />}
+          {tab === 'sent' && <SentLogsTab notify={notify} />}
+          {tab === 'queue' && <QueueTab items={queue} onReload={loadCore} notify={notify} />}
+          {tab === 'deliverability' && <DeliverabilityTab data={delivData} onData={setDelivData} notify={notify} />}
+          {tab === 'limits' && <RateLimitsTab notify={notify} />}
           {tab === 'accounts' && <AccountsTab accounts={accounts} onReload={loadCore} notify={notify} />}
           {tab === 'aliases' && <AliasesTab aliases={aliases} onReload={loadCore} notify={notify} />}
           {tab === 'dns' && <DnsTab data={dnsData} loading={dnsLoading} onReload={loadDns} notify={notify} />}
           {tab === 'security' && <SecurityTab data={f2bData} onReload={loadCore} notify={notify} />}
-          {tab === 'queue' && <QueueTab items={queue} onReload={loadCore} notify={notify} />}
           {tab === 'logs' && <LogsTab />}
         </main>
       </div>

@@ -180,6 +180,23 @@ export function OverviewTab({
         </div>
       </div>
 
+      <div className="card flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="text-xs text-slate-400">
+          Quick actions for deliverability, outbound tracking, and rate control:
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => onNavigate('deliverability')} className="btn-primary py-1.5 text-xs">
+            <ShieldCheck className="h-3.5 w-3.5" /> Check Mailbox Spam Score
+          </button>
+          <button onClick={() => onNavigate('sent')} className="btn-secondary py-1.5 text-xs">
+            <ArrowUpRight className="h-3.5 w-3.5" /> View All Sent Mails
+          </button>
+          <button onClick={() => onNavigate('limits')} className="btn-secondary py-1.5 text-xs">
+            <Activity className="h-3.5 w-3.5" /> Rate Limits
+          </button>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="card p-5">
           <div className="mb-4 flex items-center gap-2 text-sm font-medium text-white">

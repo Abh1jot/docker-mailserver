@@ -112,6 +112,87 @@ export interface QueueItem {
   recipients: Array<{ address: string; delay_reason?: string }>
 }
 
+export interface SentMailEvent {
+  timestamp: string
+  queue_id: string
+  sender: string
+  from_header: string
+  sasl_user: string
+  client_ip: string
+  recipient: string
+  relay: string
+  delay: string
+  dsn: string
+  status: 'sent' | 'deferred' | 'bounced'
+  response: string
+  size: number
+}
+
+export interface SentSenderSummary {
+  sender: string
+  total: number
+  sent: number
+  deferred: number
+  bounced: number
+}
+
+export interface SentLogsData {
+  summary: {
+    total: number
+    sent: number
+    deferred: number
+    bounced: number
+    by_sender: SentSenderSummary[]
+  }
+  items: SentMailEvent[]
+  senders: string[]
+}
+
+export interface RateLimitsParsed {
+  smtpd_client_message_rate_limit: number
+  smtpd_client_connection_rate_limit: number
+  smtpd_client_recipient_rate_limit: number
+  smtpd_client_connection_count_limit: number
+  smtpd_recipient_limit: number
+  default_destination_concurrency_limit: number
+  default_destination_rate_delay_seconds: number
+  message_size_limit_mb: number
+  anvil_rate_time_unit: string
+  maximal_queue_lifetime: string
+  bounce_queue_lifetime: string
+  queue_run_delay: string
+  minimal_backoff_time: string
+  maximal_backoff_time: string
+}
+
+export interface RateLimitsData {
+  raw: Record<string, string>
+  parsed: RateLimitsParsed
+}
+
+export interface DeliverabilityCheck {
+  id: string
+  category: string
+  domain: string
+  title: string
+  status: 'pass' | 'warn' | 'fail' | 'skip'
+  detail: string
+  impact: string
+  fix: string
+}
+
+export interface DeliverabilityData {
+  score: number
+  verdict: string
+  verdict_level: 'ok' | 'warn' | 'err'
+  summary: string
+  counts: { pass: number; warn: number; fail: number; skip: number }
+  checked_at: string
+  hostname: string
+  public_ip: string
+  checks: DeliverabilityCheck[]
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     credentials: 'same-origin',
