@@ -359,7 +359,10 @@ def _parse_fail2ban_jail(jail: str) -> dict[str, Any]:
 
 
 def _dns_query(qtype: str, name: str) -> list[str]:
-    resolver = dns.resolver.Resolver()
+    # Query public DNS directly so Docker internal DNS (127.0.0.11) does not
+    # return container IPs (e.g. 172.18.0.2) for MAIL_HOSTNAME.
+    resolver = dns.resolver.Resolver(configure=False)
+    resolver.nameservers = ["1.1.1.1", "8.8.8.8"]
     resolver.lifetime = 4.0
     resolver.timeout = 2.0
     try:
